@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AR 見本（かざす型）</title>
+<script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+<style>
+  /* 背景色は html だけに付ける（body に付けると、カメラの映像が隠れる） */
+  html { background: #18181a; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { background: transparent; }
+  body { font-family: "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif; }
+  /* 画面下の案内 */
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+    padding: 18px 20px calc(18px + env(safe-area-inset-bottom));
+    background: linear-gradient(to top, rgba(24,24,26,.9), rgba(24,24,26,0));
+    color: #fff; text-align: center; font-size: 17px; letter-spacing: .08em; line-height: 1.7;
+    transition: opacity .8s cubic-bezier(.22,1,.36,1);
+    pointer-events: none;
+  }
+  #hint small { display: block; color: #d0d0d0; font-size: 13px; letter-spacing: .12em; }
+  /* カメラが使えないときの説明 */
+  #error {
+    display: none; position: fixed; inset: 0; z-index: 20; background: #18181a; color: #fff;
+    padding: 12vh 8vw; font-size: 17px; line-height: 2; box-sizing: border-box;
+  }
+  #error b { color: #fff; font-weight: bold; display: block; font-size: 22px; margin-bottom: 1em; }
+</style>
+</head>
+<body>
+
+<div id="hint"><span id="hintText">カードにカメラをかざしてください</span><small id="hintSub">AR 見本</small></div>
+
+<div id="error">
+  <b>カメラを使えませんでした</b>
+  次のことをお確かめください。<br>
+  ・「カメラの使用」を許可する（聞かれたら「許可」）<br>
+  ・アドレスが https:// で始まっている<br>
+  ・ほかのアプリがカメラを使っていない<br>
+  確かめたあと、ページを読み込み直してください。
+</div>
+
+<!-- AR の本体。imageTargetSrc＝カードの絵柄から作った目印データ -->
+<a-scene id="scene"
+  mindar-image="imageTargetSrc: ./targets.mind; autoStart: true; uiLoading: yes; uiScanning: yes; uiError: no; filterMinCF: 0.0005; filterBeta: 0.005; missTolerance: 8"
+  color-space="sRGB" renderer="colorManagement: true; antialias: true"
+  vr-mode-ui="enabled: false" xr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
+
+  <a-assets timeout="30000">
+    <a-asset-item id="moonModel" src="./moon.glb"></a-asset-item>
+  </a-assets>
+
+  <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+  <!-- 光：左上の手前から当てて、月に陰影をつける -->
+  <a-entity light="type: ambient; color: #b8bcc6; intensity: 0.55"></a-entity>
+  <a-entity light="type: directional; color: #fff6e0; intensity: 2.6" position="-1 1 0.7"></a-entity>
+
+  <!-- カード（目印 0 番）の上に出すもの。カードの横幅が「1」 -->
+  <a-entity id="target" mindar-image-target="targetIndex: 0">
+    <!-- カードの面に白い輪 -->
+    <a-ring id="ring" position="0 0.09 0.005" radius-inner="0.236" radius-outer="0.242" segments-theta="96"
+            material="shader: flat; color: #ffffff; transparent: true; opacity: 0"
+            animation__in="property: material.opacity; from: 0; to: 0.95; dur: 1200; easing: easeOutCubic; startEvents: show"></a-ring>
+    <!-- 月：カードから浮かせて、ゆっくり回す -->
+    <a-entity id="moonHolder" position="0 0.09 0.32" scale="0.001 0.001 0.001"
+              animation__in="property: scale; from: 0.001 0.001 0.001; to: 1 1 1; dur: 1400; easing: easeOutCubic; startEvents: show"
+              animation__float="property: position; from: 0 0.09 0.30; to: 0 0.09 0.35; dur: 4200; dir: alternate; loop: true; easing: easeInOutSine">
+      <a-gltf-model src="#moonModel" scale="0.00040 0.00040 0.00040"
+                    animation="property: rotation; from: 0 0 0; to: 0 360 0; dur: 48000; loop: true; easing: linear"></a-gltf-model>
+    </a-entity>
+  </a-entity>
+</a-scene>
+
+<script>
+  const scene = document.getElementById("scene");
+  const target = document.getElementById("target");
+  const hint = document.getElementById("hint");
+  const hintText = document.getElementById("hintText");
+  const hintSub = document.getElementById("hintSub");
+
+  // カードを見つけたら、月をふわっと出す
+  target.addEventListener("targetFound", () => {
+    document.getElementById("moonHolder").emit("show");
+    document.getElementById("ring").emit("show");
+    hintText.textContent = "月（NASA 公開の3Dモデル）";
+    hintSub.textContent = "スマートフォンを動かすと、いろいろな角度から見られます";
+    window.arState = "found";
+  });
+  // カードを見失ったら、案内に戻す
+  target.addEventListener("targetLost", () => {
+    hintText.textContent = "カードにカメラをかざしてください";
+    hintSub.textContent = "AR 見本";
+    window.arState = "lost";
+  });
+  scene.addEventListener("arReady", () => { window.arState = "ready"; });
+  scene.addEventListener("arError", () => {
+    document.getElementById("error").style.display = "block";
+    hint.style.opacity = 0;
+    window.arState = "error";
+  });
+</script>
+</body>
+</html>
