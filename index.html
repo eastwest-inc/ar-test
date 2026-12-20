@@ -29,11 +29,14 @@
 <body>
 <main>
   <h1>AR 見本（かざす型）</h1>
-  <p class="lead">下のカードにスマートフォンのカメラをかざすと、カードの上に月の3Dモデルが浮かんで見えます。</p>
+  <p class="lead">カードにスマートフォンのカメラをかざすと、カードの上に3Dモデルが現れます。カードを変えると、出てくるものが変わります。</p>
   <div class="cols">
     <div class="card">
-      <img src="card.jpg" alt="かざすカード">
-      <p>このカードが「目印」です。画面に表示したままでも、印刷しても使えます（印刷するときは card.jpg を A4 横で）。</p>
+      <img src="card.jpg" alt="かざすカード1　月">
+      <p>カード1：月（NASA 公開の3Dモデル）</p>
+      <img src="card2.jpg" alt="かざすカード2　恐竜の骨格" style="margin-top:28px">
+      <p>カード2：トリケラトプスの全身骨格（スミソニアン博物館の公開データ）</p>
+      <p>カードが「目印」です。画面に表示したままでも、印刷しても使えます（印刷するときは A4 横で）。</p>
     </div>
     <div class="side">
       <h2>スマートフォンで試す</h2>
@@ -42,7 +45,7 @@
         <li>カード右下の QR コード（または下の QR コード）を、カメラで読む</li>
         <li class="local-only">警告が出たら「詳細」→「このサイトを閲覧」（Android は「詳細設定」→「アクセスする」）</li>
         <li>カメラの使用を「許可」</li>
-        <li>左のカードにかざす</li>
+        <li>左のカードのどちらかにかざす</li>
       </ol>
       <div id="qr"></div>
       <div id="url"></div>
@@ -52,7 +55,7 @@
       <p class="note local-only" style="display:none" id="localNote">警告が出るのは、試し用の仮の証明書を使っているためです。</p>
     </div>
   </div>
-  <p class="credit">3D model : NASA（公開データ）</p>
+  <p class="credit">3D model：NASA（公開データ）／ Smithsonian Institution（CC0）。各機関がこのページを推奨・協賛しているものではありません。</p>
 </main>
 <script>
   // QR コードに入れる URL：この Mac の試し用サーバーなら info.json の URL、公開先ならこのページと同じ場所の ar.html

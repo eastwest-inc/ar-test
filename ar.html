@@ -7,6 +7,7 @@
 <title>AR 見本（かざす型）</title>
 <link rel="preconnect" href="https://cdn.jsdelivr.net">
 <link rel="preconnect" href="https://aframe.io">
+<link rel="preconnect" href="https://www.gstatic.com">
 <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
 <style>
@@ -47,13 +48,17 @@
 </div>
 
 <script>
-  // 月を指で動かす
+  // 出てきたものを指で動かす
   //   1本指のドラッグ：回転　2本指（ピンチ）：拡大・縮小　ダブルタップ：元に戻す
   //   パソコンでは、マウスのドラッグで回転、ホイールで拡大・縮小、ダブルクリックで元に戻す
-  //   触るまでは、ゆっくり自転する。触ると止まり、元に戻すとまた回り出す
-  AFRAME.registerComponent("moon-control", {
+  //   触るまでは、ゆっくり回る。触ると止まり、元に戻すとまた回り出す
+  //   mode: free＝どの向きにも回せる（月）／turntable＝回転台のように、カードの上で向きだけ変える（骨格）
+  //   いま映っているカードのものだけが動く
+  AFRAME.registerComponent("model-control", {
     schema: {
-      autoSpeed: { default: 7.5 },     // 自転の速さ（度／秒）。48秒で1周
+      mode: { default: "free" },
+      axis: { type: "vec3", default: { x: 0, y: 1, z: 0 } },   // 自動で回る軸（この entity から見た向き）
+      autoSpeed: { default: 7.5 },     // 自動で回る速さ（度／秒）
       dragSpeed: { default: 0.45 },    // 指を1px動かしたときに回る角度（度）
       minScale: { default: 0.4 },
       maxScale: { default: 3.0 }
@@ -63,6 +68,8 @@
       this.auto = true;
       this.scale = 1;
       this.q = new T.Quaternion(); this.v = new T.Vector3(); this.pq = new T.Quaternion(); this.cq = new T.Quaternion();
+      this.axis = new T.Vector3();
+      this.target = this.el.closest("[mindar-image-target]");
       this.last = null; this.pinch = null; this.lastTap = 0; this.moved = 0;
 
       const opt = { passive: false };
@@ -111,11 +118,18 @@
       window.addEventListener("mouseup", () => { mouse = null; });
       window.addEventListener("wheel", e => { e.preventDefault(); this.setScale(this.scale * Math.exp(-e.deltaY * 0.0015)); }, opt);
     },
-    // 指の動きに合わせて回す。回す軸は「いまの画面の縦と横」（スマホを傾けても、指の向きどおりに回る）
+    // いま映っているカードのものか
+    active() { return !this.target || this.target.object3D.visible; },
     drag(dx, dy) {
-      if (!dx && !dy) return;
+      if ((!dx && !dy) || !this.active()) return;
       this.stopAuto();
-      const T = AFRAME.THREE, o = this.el.object3D, k = this.data.dragSpeed * Math.PI / 180;
+      const o = this.el.object3D, k = this.data.dragSpeed * Math.PI / 180;
+      if (this.data.mode === "turntable") {
+        // 回転台：左右の動きで、決まった軸のまわりに回す
+        o.quaternion.multiply(this.q.setFromAxisAngle(this.axis.copy(this.data.axis).normalize(), dx * k));
+        return;
+      }
+      // 自由回転：回す軸は「いまの画面の縦と横」（スマホを傾けても、指の向きどおりに回る）
       o.parent.getWorldQuaternion(this.pq).invert();
       this.el.sceneEl.camera.getWorldQuaternion(this.cq);
       const up = this.v.set(0, 1, 0).applyQuaternion(this.cq).applyQuaternion(this.pq).normalize();
@@ -124,54 +138,74 @@
       o.quaternion.premultiply(this.q.setFromAxisAngle(right, dy * k));
     },
     setScale(s) {
+      if (!this.active()) return;
       this.stopAuto();
       this.scale = Math.min(this.data.maxScale, Math.max(this.data.minScale, s));
       this.el.object3D.scale.setScalar(this.scale);
     },
     stopAuto() {
-      if (this.auto) { this.auto = false; this.el.emit("moon-touched"); }
+      if (this.auto) { this.auto = false; this.el.emit("model-touched"); }
     },
     reset() {
+      if (!this.active()) return;
       this.auto = true; this.scale = 1;
       this.el.object3D.quaternion.identity();
       this.el.object3D.scale.setScalar(1);
-      this.el.emit("moon-reset");
+      this.el.emit("model-reset");
     },
     tick(t, dt) {
       if (!this.auto || !dt) return;
-      // 月の自分の軸（縦）で自転させる
       const a = this.data.autoSpeed * Math.PI / 180 * Math.min(dt, 100) / 1000;
-      this.el.object3D.quaternion.multiply(this.q.setFromAxisAngle(this.v.set(0, 1, 0), a));
+      this.el.object3D.quaternion.multiply(this.q.setFromAxisAngle(this.axis.copy(this.data.axis).normalize(), a));
     }
   });
 </script>
 
-<!-- AR の本体。imageTargetSrc＝カードの絵柄から作った目印データ -->
+<!-- AR の本体。imageTargetSrc＝カード2枚の絵柄から作った目印データ（0＝月のカード、1＝恐竜のカード） -->
 <a-scene id="scene"
-  mindar-image="imageTargetSrc: ./targets.mind; autoStart: true; uiLoading: yes; uiScanning: yes; uiError: no; filterMinCF: 0.0005; filterBeta: 0.005; missTolerance: 8"
+  mindar-image="imageTargetSrc: ./targets.mind; maxTrack: 1; autoStart: true; uiLoading: yes; uiScanning: yes; uiError: no; filterMinCF: 0.0005; filterBeta: 0.005; missTolerance: 8"
+  gltf-model="dracoDecoderPath: https://www.gstatic.com/draco/versioned/decoders/1.5.6/"
   color-space="sRGB" renderer="colorManagement: true; antialias: true"
   vr-mode-ui="enabled: false" xr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
 
   <a-camera position="0 0 0" look-controls="enabled: false" wasd-controls="enabled: false"></a-camera>
 
-  <!-- 光：左上の手前から当てて、月に陰影をつける -->
-  <a-entity light="type: ambient; color: #b8bcc6; intensity: 0.55"></a-entity>
+  <!-- 光：左上の手前から当てて、陰影をつける -->
+  <a-entity light="type: ambient; color: #b8bcc6; intensity: 0.6"></a-entity>
   <a-entity light="type: directional; color: #fff6e0; intensity: 2.6" position="-1 1 0.7"></a-entity>
+  <a-entity light="type: directional; color: #ffe9cc; intensity: 1.2" position="1 -1 1.2"></a-entity>
 
-  <!-- カード（目印 0 番）の上に出すもの。カードの横幅が「1」 -->
-  <a-entity id="target" mindar-image-target="targetIndex: 0">
-    <!-- カードの面に白い輪 -->
-    <a-ring id="ring" position="0 0.09 0.005" radius-inner="0.236" radius-outer="0.242" segments-theta="96"
+  <!-- 1枚目：月のカード（目印 0 番）。カードの横幅が「1」 -->
+  <a-entity class="target" id="target0" mindar-image-target="targetIndex: 0" data-name="月（NASA 公開の3Dモデル）">
+    <a-ring class="ring" position="0 0.09 0.005" radius-inner="0.236" radius-outer="0.242" segments-theta="96"
             material="shader: flat; color: #ffffff; transparent: true; opacity: 0"
             animation__in="property: material.opacity; from: 0; to: 0.95; dur: 1200; easing: easeOutCubic; startEvents: show"></a-ring>
     <!-- 月：カードから浮かせる。最初に見つけたときだけ、ふわっと大きくなって出る -->
-    <a-entity id="moonHolder" position="0 0.09 0.32" scale="0.001 0.001 0.001"
+    <a-entity class="holder" position="0 0.09 0.32" scale="0.001 0.001 0.001"
               animation__in="property: scale; from: 0.001 0.001 0.001; to: 1 1 1; dur: 1400; easing: easeOutCubic; startEvents: show"
               animation__float="property: position; from: 0 0.09 0.30; to: 0 0.09 0.35; dur: 4200; dir: alternate; loop: true; easing: easeInOutSine">
-      <!-- 指で回す・拡大縮小するのはここ -->
-      <a-entity id="moonPivot" moon-control>
+      <a-entity class="pivot" model-control="mode: free; axis: 0 1 0">
         <!-- モデルは先に読み込みを待たず、カメラと並行して読み込む（表示までの時間を短くする） -->
-        <a-gltf-model id="moon" src="url(./moon.glb)" scale="0.00040 0.00040 0.00040"></a-gltf-model>
+        <a-gltf-model class="model" src="url(./moon.glb)" scale="0.00040 0.00040 0.00040"></a-gltf-model>
+      </a-entity>
+    </a-entity>
+  </a-entity>
+
+  <!-- 2枚目：恐竜のカード（目印 1 番）。骨格は、カードの下の辺に立って横向きに見せる（画面や壁のポスターで自然に見える向き） -->
+  <a-entity class="target" id="target1" mindar-image-target="targetIndex: 1" data-name="トリケラトプスの全身骨格（スミソニアン博物館）">
+    <!-- 足もとを、絵のあるところの下のほう（カードの下の辺の少し上）、カードの少し手前に置く -->
+    <a-entity class="holder" position="0 -0.30 0.12" scale="0.001 0.001 0.001"
+              animation__in="property: scale; from: 0.001 0.001 0.001; to: 1 1 1; dur: 1600; easing: easeOutCubic; startEvents: show">
+      <!-- 回転台：カードの上向き（y）の軸のまわりで回る -->
+      <a-entity class="pivot" model-control="mode: turntable; axis: 0 1 0; autoSpeed: 6; minScale: 0.5; maxScale: 2.5">
+        <!-- 足もとの影（床に落ちる楕円） -->
+        <a-circle position="0 0.002 0" rotation="-90 0 0" radius="0.42" scale="1 0.42 1"
+                  material="shader: flat; color: #000; transparent: true; opacity: 0.32"></a-circle>
+        <!-- 元のデータは横倒しなので起こす（背中→上、頭→右、カードに描いた側→手前） -->
+        <a-entity rotation="0 0 90">
+          <!-- 位置：足が床に着き、体の真ん中がここに来るようにずらす。大きさ：体長がカードの横幅の約8割 -->
+          <a-gltf-model class="model" src="url(./triceratops.glb)" position="0.13827 0.07608 -0.14543" scale="0.136 0.136 0.136"></a-gltf-model>
+        </a-entity>
       </a-entity>
     </a-entity>
   </a-entity>
@@ -179,53 +213,52 @@
 
 <script>
   const scene = document.getElementById("scene");
-  const target = document.getElementById("target");
-  const pivot = document.getElementById("moonPivot");
   const hint = document.getElementById("hint");
   const hintText = document.getElementById("hintText");
   const hintSub = document.getElementById("hintSub");
   const t0 = performance.now();
   const sec = () => Math.round(performance.now() - t0) / 1000;
   window.arTimes = {};   // 確認用：何秒で何が起きたか
-  let shown = false, touched = false;
+  window.arFound = null; // 確認用：いま映っているカードの番号
 
-  function guide() {
-    if (touched) {
+  function waiting() {
+    hintText.textContent = "カードにカメラをかざしてください";
+    hintSub.textContent = "カード全体が画面に入るように";
+  }
+  function guide(t) {
+    if (t.touched) {
       hintText.textContent = "ドラッグで回転　2本指で拡大・縮小";
       hintSub.textContent = "ダブルタップで元に戻ります";
     } else {
-      hintText.textContent = "月（NASA 公開の3Dモデル）";
+      hintText.textContent = t.dataset.name;
       hintSub.textContent = "指でドラッグすると回転、2本指で拡大・縮小できます";
     }
   }
 
-  scene.addEventListener("arReady", () => {
-    window.arTimes.ready = sec();
-    window.arState = "ready";
-    hintText.textContent = "カードにカメラをかざしてください";
-    hintSub.textContent = "カード全体が画面に入るように";
-  });
-  document.getElementById("moon").addEventListener("model-loaded", () => { window.arTimes.model = sec(); });
+  scene.addEventListener("arReady", () => { window.arTimes.ready = sec(); window.arState = "ready"; waiting(); });
 
-  // カードを見つけたら、月を出す（ふわっと出るのは最初の1回だけ）
-  target.addEventListener("targetFound", () => {
-    if (!shown) {
-      document.getElementById("moonHolder").emit("show");
-      document.getElementById("ring").emit("show");
-      shown = true;
-      window.arTimes.found = sec();
-    }
-    guide();
-    window.arState = "found";
+  document.querySelectorAll(".target").forEach((t, i) => {
+    let shown = false;
+    t.touched = false;
+    t.querySelector(".model").addEventListener("model-loaded", () => { window.arTimes["model" + i] = sec(); });
+    // カードを見つけたら出す（大きくなって出るのは最初の1回だけ）
+    t.addEventListener("targetFound", () => {
+      if (!shown) {
+        t.querySelectorAll(".holder, .ring").forEach(e => e.emit("show"));
+        shown = true;
+        window.arTimes["found" + i] = sec();
+      }
+      window.arFound = i; window.arState = "found";
+      guide(t);
+    });
+    // 見失ったら、案内に戻す（向きと大きさはそのまま覚えておく）
+    t.addEventListener("targetLost", () => {
+      if (window.arFound === i) { window.arFound = null; window.arState = "lost"; waiting(); }
+    });
+    const pivot = t.querySelector(".pivot");
+    pivot.addEventListener("model-touched", () => { t.touched = true; if (window.arFound === i) guide(t); });
+    pivot.addEventListener("model-reset", () => { t.touched = false; if (window.arFound === i) guide(t); });
   });
-  // カードを見失ったら、案内に戻す（月の向きと大きさはそのまま覚えておく）
-  target.addEventListener("targetLost", () => {
-    hintText.textContent = "カードにカメラをかざしてください";
-    hintSub.textContent = "カード全体が画面に入るように";
-    window.arState = "lost";
-  });
-  pivot.addEventListener("moon-touched", () => { touched = true; if (window.arState === "found") guide(); });
-  pivot.addEventListener("moon-reset", () => { touched = false; if (window.arState === "found") guide(); });
 
   scene.addEventListener("arError", () => {
     document.getElementById("error").style.display = "block";
