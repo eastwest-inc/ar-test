@@ -51,7 +51,7 @@
   // 出てきたものを指で動かす
   //   1本指のドラッグ：回転　2本指（ピンチ）：拡大・縮小　ダブルタップ：元に戻す
   //   パソコンでは、マウスのドラッグで回転、ホイールで拡大・縮小、ダブルクリックで元に戻す
-  //   触るまでは、ゆっくり回る。触ると止まり、元に戻すとまた回り出す
+  //   最初はゆっくり回る。ドラッグすると止まり、ダブルタップで元に戻すとまた回り出す（拡大・縮小では止まらない）
   //   mode: free＝どの向きにも回せる（月）／turntable＝回転台のように、カードの上で向きだけ変える（骨格）
   //   いま映っているカードのものだけが動く
   AFRAME.registerComponent("model-control", {
@@ -137,9 +137,10 @@
       const right = this.v.set(1, 0, 0).applyQuaternion(this.cq).applyQuaternion(this.pq).normalize();
       o.quaternion.premultiply(this.q.setFromAxisAngle(right, dy * k));
     },
+    // 拡大・縮小しても、自動の回転は止めない（止まるのはドラッグしたときだけ）
     setScale(s) {
       if (!this.active()) return;
-      this.stopAuto();
+      this.el.emit("model-touched-scale");
       this.scale = Math.min(this.data.maxScale, Math.max(this.data.minScale, s));
       this.el.object3D.scale.setScalar(this.scale);
     },
@@ -161,9 +162,10 @@
   });
 </script>
 
-<!-- AR の本体。imageTargetSrc＝カード2枚の絵柄から作った目印データ（0＝月のカード、1＝恐竜のカード） -->
+<!-- AR の本体。imageTargetSrc＝カード2枚の絵柄から作った目印データ（0＝月のカード、1＝恐竜のカード）
+     maxTrack: 2＝2枚が同時に写ったら、それぞれのカードに出す。?v=… は更新したとき、古いデータが残らないようにする印（公開.sh が書き換える） -->
 <a-scene id="scene"
-  mindar-image="imageTargetSrc: ./targets.mind; maxTrack: 1; autoStart: true; uiLoading: yes; uiScanning: yes; uiError: no; filterMinCF: 0.0005; filterBeta: 0.005; missTolerance: 8"
+  mindar-image="imageTargetSrc: ./targets.mind?v=202612201730; maxTrack: 2; autoStart: true; uiLoading: yes; uiScanning: yes; uiError: no; filterMinCF: 0.0005; filterBeta: 0.005; missTolerance: 8"
   gltf-model="dracoDecoderPath: https://www.gstatic.com/draco/versioned/decoders/1.5.6/"
   color-space="sRGB" renderer="colorManagement: true; antialias: true"
   vr-mode-ui="enabled: false" xr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
@@ -186,7 +188,7 @@
               animation__float="property: position; from: 0 0.09 0.30; to: 0 0.09 0.35; dur: 4200; dir: alternate; loop: true; easing: easeInOutSine">
       <a-entity class="pivot" model-control="mode: free; axis: 0 1 0">
         <!-- モデルは先に読み込みを待たず、カメラと並行して読み込む（表示までの時間を短くする） -->
-        <a-gltf-model class="model" src="url(./moon.glb)" scale="0.00040 0.00040 0.00040"></a-gltf-model>
+        <a-gltf-model class="model" src="url(./moon.glb?v=202612201730)" scale="0.00040 0.00040 0.00040"></a-gltf-model>
       </a-entity>
     </a-entity>
   </a-entity>
@@ -203,8 +205,13 @@
                   material="shader: flat; color: #000; transparent: true; opacity: 0.32"></a-circle>
         <!-- 元のデータは横倒しなので起こす（背中→上、頭→右、カードに描いた側→手前） -->
         <a-entity rotation="0 0 90">
-          <!-- 位置：足が床に着き、体の真ん中がここに来るようにずらす。大きさ：体長がカードの横幅の約8割 -->
-          <a-gltf-model class="model" src="url(./triceratops.glb)" position="0.13827 0.07608 -0.14543" scale="0.136 0.136 0.136"></a-gltf-model>
+          <!-- 位置：足が床に着き、体の真ん中がここに来るようにずらす（17度起こしたあとの寸法で計算） -->
+          <a-entity position="0.10826 0.07136 -0.14969">
+            <!-- 元のデータは前のめりなので、17度起こす（前足と後ろ足が同じ床に着く）。大きさ：体長がカードの横幅の約8割 -->
+            <a-entity rotation="0 0 17">
+              <a-gltf-model class="model" src="url(./triceratops.glb?v=202612201730)" scale="0.14 0.14 0.14"></a-gltf-model>
+            </a-entity>
+          </a-entity>
         </a-entity>
       </a-entity>
     </a-entity>
