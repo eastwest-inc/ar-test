@@ -51,21 +51,26 @@
   // 出てきたものを指で動かす
   //   1本指のドラッグ：回転　2本指（ピンチ）：拡大・縮小　ダブルタップ：元に戻す
   //   パソコンでは、マウスのドラッグで回転、ホイールで拡大・縮小、ダブルクリックで元に戻す
-  //   最初はゆっくり回る。ドラッグすると止まり、ダブルタップで元に戻すとまた回り出す（拡大・縮小では止まらない）
+  //   いつもゆっくり回っている。ドラッグしている間だけ止まり、指を離すと少し待ってから、じわっと回り出す
   //   mode: free＝どの向きにも回せる（月）／turntable＝回転台のように、カードの上で向きだけ変える（骨格）
   //   いま映っているカードのものだけが動く
   AFRAME.registerComponent("model-control", {
     schema: {
       mode: { default: "free" },
       axis: { type: "vec3", default: { x: 0, y: 1, z: 0 } },   // 自動で回る軸（この entity から見た向き）
-      autoSpeed: { default: 7.5 },     // 自動で回る速さ（度／秒）
+      autoSpeed: { default: 18 },      // 自動で回る速さ（度／秒）。18＝20秒で1周
+      resumeDelay: { default: 900 },   // 指を離してから回り出すまでの時間（ミリ秒）
+      easeTime: { default: 1200 },     // 回り出してから、元の速さに戻るまでのおおよその時間（ミリ秒）
       dragSpeed: { default: 0.45 },    // 指を1px動かしたときに回る角度（度）
       minScale: { default: 0.4 },
       maxScale: { default: 3.0 }
     },
     init() {
       const T = AFRAME.THREE;
-      this.auto = true;
+      this.spin = 0;          // いまの回る速さ（度／秒）。最初は 0 から、じわっと速くなる
+      this.holding = false;   // 指（マウス）でドラッグしている最中か
+      this.holdEnd = 0;       // 指を離した時刻
+      this.touched = false;
       this.scale = 1;
       this.q = new T.Quaternion(); this.v = new T.Vector3(); this.pq = new T.Quaternion(); this.cq = new T.Quaternion();
       this.axis = new T.Vector3();
@@ -79,7 +84,7 @@
       window.addEventListener("touchstart", e => {
         const p = pts(e);
         if (p.length === 1) { this.last = p[0]; this.moved = 0; }
-        if (p.length === 2) { this.pinch = { d: dist(p), s: this.scale }; this.last = null; }
+        if (p.length === 2) { this.pinch = { d: dist(p), s: this.scale }; this.last = null; this.release(); }
       }, opt);
       window.addEventListener("touchmove", e => {
         e.preventDefault();
@@ -102,6 +107,7 @@
             if (now - this.lastTap < 320) { this.reset(); this.lastTap = 0; } else { this.lastTap = now; }
           }
           this.last = null;
+          this.release();
         }
       }, opt);
       // iPhone の Safari で、ページ全体の拡大を止める
@@ -115,14 +121,14 @@
         if (!mouse) return;
         this.drag(e.clientX - mouse.x, e.clientY - mouse.y); mouse = { x: e.clientX, y: e.clientY };
       });
-      window.addEventListener("mouseup", () => { mouse = null; });
+      window.addEventListener("mouseup", () => { mouse = null; this.release(); });
       window.addEventListener("wheel", e => { e.preventDefault(); this.setScale(this.scale * Math.exp(-e.deltaY * 0.0015)); }, opt);
     },
     // いま映っているカードのものか
     active() { return !this.target || this.target.object3D.visible; },
     drag(dx, dy) {
       if ((!dx && !dy) || !this.active()) return;
-      this.stopAuto();
+      this.hold();
       const o = this.el.object3D, k = this.data.dragSpeed * Math.PI / 180;
       if (this.data.mode === "turntable") {
         // 回転台：左右の動きで、決まった軸のまわりに回す
@@ -137,27 +143,35 @@
       const right = this.v.set(1, 0, 0).applyQuaternion(this.cq).applyQuaternion(this.pq).normalize();
       o.quaternion.premultiply(this.q.setFromAxisAngle(right, dy * k));
     },
-    // 拡大・縮小しても、自動の回転は止めない（止まるのはドラッグしたときだけ）
+    // 拡大・縮小しても、自動の回転は止めない（止まるのはドラッグしている間だけ）
     setScale(s) {
       if (!this.active()) return;
-      this.el.emit("model-touched-scale");
       this.scale = Math.min(this.data.maxScale, Math.max(this.data.minScale, s));
       this.el.object3D.scale.setScalar(this.scale);
     },
-    stopAuto() {
-      if (this.auto) { this.auto = false; this.el.emit("model-touched"); }
+    // ドラッグを始めたら、自動の回転を止める
+    hold() {
+      this.holding = true; this.spin = 0;
+      if (!this.touched) { this.touched = true; this.el.emit("model-touched"); }
+    },
+    // 指を離したら、少し待ってから回り出す
+    release() {
+      if (this.holding) { this.holding = false; this.holdEnd = performance.now(); }
     },
     reset() {
       if (!this.active()) return;
-      this.auto = true; this.scale = 1;
+      this.scale = 1; this.touched = false;
       this.el.object3D.quaternion.identity();
       this.el.object3D.scale.setScalar(1);
       this.el.emit("model-reset");
     },
     tick(t, dt) {
-      if (!this.auto || !dt) return;
-      const a = this.data.autoSpeed * Math.PI / 180 * Math.min(dt, 100) / 1000;
-      this.el.object3D.quaternion.multiply(this.q.setFromAxisAngle(this.axis.copy(this.data.axis).normalize(), a));
+      if (!dt || this.holding || performance.now() - this.holdEnd < this.data.resumeDelay) return;
+      dt = Math.min(dt, 100);
+      // 止まった状態から、なめらかに元の速さへ近づける（一定の速さで急に動き出さない）
+      this.spin += (this.data.autoSpeed - this.spin) * Math.min(1, dt / (this.data.easeTime / 3));
+      // 回す軸は、カードから見て決まった向き（指で傾けたあとも、同じ向きに回って見える）
+      this.el.object3D.quaternion.premultiply(this.q.setFromAxisAngle(this.axis.copy(this.data.axis).normalize(), this.spin * Math.PI / 180 * dt / 1000));
     }
   });
 </script>
@@ -165,7 +179,7 @@
 <!-- AR の本体。imageTargetSrc＝カード2枚の絵柄から作った目印データ（0＝月のカード、1＝恐竜のカード）
      maxTrack: 2＝2枚が同時に写ったら、それぞれのカードに出す。?v=… は更新したとき、古いデータが残らないようにする印（公開.sh が書き換える） -->
 <a-scene id="scene"
-  mindar-image="imageTargetSrc: ./targets.mind?v=202612201730; maxTrack: 2; autoStart: true; uiLoading: yes; uiScanning: yes; uiError: no; filterMinCF: 0.0005; filterBeta: 0.005; missTolerance: 8"
+  mindar-image="imageTargetSrc: ./targets.mind?v=202612202342; maxTrack: 2; autoStart: true; uiLoading: yes; uiScanning: yes; uiError: no; filterMinCF: 0.0005; filterBeta: 0.005; missTolerance: 8"
   gltf-model="dracoDecoderPath: https://www.gstatic.com/draco/versioned/decoders/1.5.6/"
   color-space="sRGB" renderer="colorManagement: true; antialias: true"
   vr-mode-ui="enabled: false" xr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
@@ -188,7 +202,7 @@
               animation__float="property: position; from: 0 0.09 0.30; to: 0 0.09 0.35; dur: 4200; dir: alternate; loop: true; easing: easeInOutSine">
       <a-entity class="pivot" model-control="mode: free; axis: 0 1 0">
         <!-- モデルは先に読み込みを待たず、カメラと並行して読み込む（表示までの時間を短くする） -->
-        <a-gltf-model class="model" src="url(./moon.glb?v=202612201730)" scale="0.00040 0.00040 0.00040"></a-gltf-model>
+        <a-gltf-model class="model" src="url(./moon.glb?v=202612202342)" scale="0.00040 0.00040 0.00040"></a-gltf-model>
       </a-entity>
     </a-entity>
   </a-entity>
@@ -199,7 +213,7 @@
     <a-entity class="holder" position="0 -0.30 0.12" scale="0.001 0.001 0.001"
               animation__in="property: scale; from: 0.001 0.001 0.001; to: 1 1 1; dur: 1600; easing: easeOutCubic; startEvents: show">
       <!-- 回転台：カードの上向き（y）の軸のまわりで回る -->
-      <a-entity class="pivot" model-control="mode: turntable; axis: 0 1 0; autoSpeed: 6; minScale: 0.5; maxScale: 2.5">
+      <a-entity class="pivot" model-control="mode: turntable; axis: 0 1 0; autoSpeed: 15; minScale: 0.5; maxScale: 2.5">
         <!-- 足もとの影（床に落ちる楕円） -->
         <a-circle position="0 0.002 0" rotation="-90 0 0" radius="0.42" scale="1 0.42 1"
                   material="shader: flat; color: #000; transparent: true; opacity: 0.32"></a-circle>
@@ -209,7 +223,7 @@
           <a-entity position="0.10826 0.07136 -0.14969">
             <!-- 元のデータは前のめりなので、17度起こす（前足と後ろ足が同じ床に着く）。大きさ：体長がカードの横幅の約8割 -->
             <a-entity rotation="0 0 17">
-              <a-gltf-model class="model" src="url(./triceratops.glb?v=202612201730)" scale="0.14 0.14 0.14"></a-gltf-model>
+              <a-gltf-model class="model" src="url(./triceratops.glb?v=202612202342)" scale="0.14 0.14 0.14"></a-gltf-model>
             </a-entity>
           </a-entity>
         </a-entity>
@@ -235,7 +249,7 @@
   function guide(t) {
     if (t.touched) {
       hintText.textContent = "ドラッグで回転　2本指で拡大・縮小";
-      hintSub.textContent = "ダブルタップで元に戻ります";
+      hintSub.textContent = "指を離すと、また回り出します。ダブルタップで元の向きと大きさに戻ります";
     } else {
       hintText.textContent = t.dataset.name;
       hintSub.textContent = "指でドラッグすると回転、2本指で拡大・縮小できます";
