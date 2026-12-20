@@ -2,23 +2,26 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 2本指の操作でページ自体が拡大されないようにする -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>AR 見本（かざす型）</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
+<link rel="preconnect" href="https://aframe.io">
 <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
 <style>
   /* 背景色は html だけに付ける（body に付けると、カメラの映像が隠れる） */
   html { background: #18181a; }
-  html, body { margin: 0; height: 100%; overflow: hidden; }
+  html, body { margin: 0; height: 100%; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
   body { background: transparent; }
   body { font-family: "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif; }
+  canvas { touch-action: none; }
   /* 画面下の案内 */
   #hint {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
     padding: 18px 20px calc(18px + env(safe-area-inset-bottom));
     background: linear-gradient(to top, rgba(24,24,26,.9), rgba(24,24,26,0));
     color: #fff; text-align: center; font-size: 17px; letter-spacing: .08em; line-height: 1.7;
-    transition: opacity .8s cubic-bezier(.22,1,.36,1);
     pointer-events: none;
   }
   #hint small { display: block; color: #d0d0d0; font-size: 13px; letter-spacing: .12em; }
@@ -32,7 +35,7 @@
 </head>
 <body>
 
-<div id="hint"><span id="hintText">カードにカメラをかざしてください</span><small id="hintSub">AR 見本</small></div>
+<div id="hint"><span id="hintText">読み込み中…</span><small id="hintSub">カメラの使用を聞かれたら「許可」を押してください</small></div>
 
 <div id="error">
   <b>カメラを使えませんでした</b>
@@ -43,17 +46,113 @@
   確かめたあと、ページを読み込み直してください。
 </div>
 
+<script>
+  // 月を指で動かす
+  //   1本指のドラッグ：回転　2本指（ピンチ）：拡大・縮小　ダブルタップ：元に戻す
+  //   パソコンでは、マウスのドラッグで回転、ホイールで拡大・縮小、ダブルクリックで元に戻す
+  //   触るまでは、ゆっくり自転する。触ると止まり、元に戻すとまた回り出す
+  AFRAME.registerComponent("moon-control", {
+    schema: {
+      autoSpeed: { default: 7.5 },     // 自転の速さ（度／秒）。48秒で1周
+      dragSpeed: { default: 0.45 },    // 指を1px動かしたときに回る角度（度）
+      minScale: { default: 0.4 },
+      maxScale: { default: 3.0 }
+    },
+    init() {
+      const T = AFRAME.THREE;
+      this.auto = true;
+      this.scale = 1;
+      this.q = new T.Quaternion(); this.v = new T.Vector3(); this.pq = new T.Quaternion(); this.cq = new T.Quaternion();
+      this.last = null; this.pinch = null; this.lastTap = 0; this.moved = 0;
+
+      const opt = { passive: false };
+      const pts = e => Array.from(e.touches).map(t => ({ x: t.clientX, y: t.clientY }));
+      const dist = p => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+
+      window.addEventListener("touchstart", e => {
+        const p = pts(e);
+        if (p.length === 1) { this.last = p[0]; this.moved = 0; }
+        if (p.length === 2) { this.pinch = { d: dist(p), s: this.scale }; this.last = null; }
+      }, opt);
+      window.addEventListener("touchmove", e => {
+        e.preventDefault();
+        const p = pts(e);
+        if (p.length === 1 && this.last) {
+          this.drag(p[0].x - this.last.x, p[0].y - this.last.y);
+          this.moved += Math.abs(p[0].x - this.last.x) + Math.abs(p[0].y - this.last.y);
+          this.last = p[0];
+        } else if (p.length === 2 && this.pinch) {
+          this.setScale(this.pinch.s * dist(p) / this.pinch.d);
+        }
+      }, opt);
+      window.addEventListener("touchend", e => {
+        const p = pts(e);
+        if (p.length < 2) this.pinch = null;
+        if (p.length === 1) { this.last = p[0]; this.moved = 99; }   // ピンチのあとに1本残ったとき、飛ばないように
+        if (p.length === 0) {
+          if (this.moved < 10 && e.changedTouches.length === 1) {
+            const now = performance.now();
+            if (now - this.lastTap < 320) { this.reset(); this.lastTap = 0; } else { this.lastTap = now; }
+          }
+          this.last = null;
+        }
+      }, opt);
+      // iPhone の Safari で、ページ全体の拡大を止める
+      document.addEventListener("gesturestart", e => e.preventDefault(), opt);
+      document.addEventListener("dblclick", e => { e.preventDefault(); this.reset(); });
+
+      // パソコン用（マウス）
+      let mouse = null;
+      window.addEventListener("mousedown", e => { mouse = { x: e.clientX, y: e.clientY }; });
+      window.addEventListener("mousemove", e => {
+        if (!mouse) return;
+        this.drag(e.clientX - mouse.x, e.clientY - mouse.y); mouse = { x: e.clientX, y: e.clientY };
+      });
+      window.addEventListener("mouseup", () => { mouse = null; });
+      window.addEventListener("wheel", e => { e.preventDefault(); this.setScale(this.scale * Math.exp(-e.deltaY * 0.0015)); }, opt);
+    },
+    // 指の動きに合わせて回す。回す軸は「いまの画面の縦と横」（スマホを傾けても、指の向きどおりに回る）
+    drag(dx, dy) {
+      if (!dx && !dy) return;
+      this.stopAuto();
+      const T = AFRAME.THREE, o = this.el.object3D, k = this.data.dragSpeed * Math.PI / 180;
+      o.parent.getWorldQuaternion(this.pq).invert();
+      this.el.sceneEl.camera.getWorldQuaternion(this.cq);
+      const up = this.v.set(0, 1, 0).applyQuaternion(this.cq).applyQuaternion(this.pq).normalize();
+      o.quaternion.premultiply(this.q.setFromAxisAngle(up, dx * k));
+      const right = this.v.set(1, 0, 0).applyQuaternion(this.cq).applyQuaternion(this.pq).normalize();
+      o.quaternion.premultiply(this.q.setFromAxisAngle(right, dy * k));
+    },
+    setScale(s) {
+      this.stopAuto();
+      this.scale = Math.min(this.data.maxScale, Math.max(this.data.minScale, s));
+      this.el.object3D.scale.setScalar(this.scale);
+    },
+    stopAuto() {
+      if (this.auto) { this.auto = false; this.el.emit("moon-touched"); }
+    },
+    reset() {
+      this.auto = true; this.scale = 1;
+      this.el.object3D.quaternion.identity();
+      this.el.object3D.scale.setScalar(1);
+      this.el.emit("moon-reset");
+    },
+    tick(t, dt) {
+      if (!this.auto || !dt) return;
+      // 月の自分の軸（縦）で自転させる
+      const a = this.data.autoSpeed * Math.PI / 180 * Math.min(dt, 100) / 1000;
+      this.el.object3D.quaternion.multiply(this.q.setFromAxisAngle(this.v.set(0, 1, 0), a));
+    }
+  });
+</script>
+
 <!-- AR の本体。imageTargetSrc＝カードの絵柄から作った目印データ -->
 <a-scene id="scene"
   mindar-image="imageTargetSrc: ./targets.mind; autoStart: true; uiLoading: yes; uiScanning: yes; uiError: no; filterMinCF: 0.0005; filterBeta: 0.005; missTolerance: 8"
   color-space="sRGB" renderer="colorManagement: true; antialias: true"
   vr-mode-ui="enabled: false" xr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
 
-  <a-assets timeout="30000">
-    <a-asset-item id="moonModel" src="./moon.glb"></a-asset-item>
-  </a-assets>
-
-  <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+  <a-camera position="0 0 0" look-controls="enabled: false" wasd-controls="enabled: false"></a-camera>
 
   <!-- 光：左上の手前から当てて、月に陰影をつける -->
   <a-entity light="type: ambient; color: #b8bcc6; intensity: 0.55"></a-entity>
@@ -65,12 +164,15 @@
     <a-ring id="ring" position="0 0.09 0.005" radius-inner="0.236" radius-outer="0.242" segments-theta="96"
             material="shader: flat; color: #ffffff; transparent: true; opacity: 0"
             animation__in="property: material.opacity; from: 0; to: 0.95; dur: 1200; easing: easeOutCubic; startEvents: show"></a-ring>
-    <!-- 月：カードから浮かせて、ゆっくり回す -->
+    <!-- 月：カードから浮かせる。最初に見つけたときだけ、ふわっと大きくなって出る -->
     <a-entity id="moonHolder" position="0 0.09 0.32" scale="0.001 0.001 0.001"
               animation__in="property: scale; from: 0.001 0.001 0.001; to: 1 1 1; dur: 1400; easing: easeOutCubic; startEvents: show"
               animation__float="property: position; from: 0 0.09 0.30; to: 0 0.09 0.35; dur: 4200; dir: alternate; loop: true; easing: easeInOutSine">
-      <a-gltf-model src="#moonModel" scale="0.00040 0.00040 0.00040"
-                    animation="property: rotation; from: 0 0 0; to: 0 360 0; dur: 48000; loop: true; easing: linear"></a-gltf-model>
+      <!-- 指で回す・拡大縮小するのはここ -->
+      <a-entity id="moonPivot" moon-control>
+        <!-- モデルは先に読み込みを待たず、カメラと並行して読み込む（表示までの時間を短くする） -->
+        <a-gltf-model id="moon" src="url(./moon.glb)" scale="0.00040 0.00040 0.00040"></a-gltf-model>
+      </a-entity>
     </a-entity>
   </a-entity>
 </a-scene>
@@ -78,25 +180,53 @@
 <script>
   const scene = document.getElementById("scene");
   const target = document.getElementById("target");
+  const pivot = document.getElementById("moonPivot");
   const hint = document.getElementById("hint");
   const hintText = document.getElementById("hintText");
   const hintSub = document.getElementById("hintSub");
+  const t0 = performance.now();
+  const sec = () => Math.round(performance.now() - t0) / 1000;
+  window.arTimes = {};   // 確認用：何秒で何が起きたか
+  let shown = false, touched = false;
 
-  // カードを見つけたら、月をふわっと出す
+  function guide() {
+    if (touched) {
+      hintText.textContent = "ドラッグで回転　2本指で拡大・縮小";
+      hintSub.textContent = "ダブルタップで元に戻ります";
+    } else {
+      hintText.textContent = "月（NASA 公開の3Dモデル）";
+      hintSub.textContent = "指でドラッグすると回転、2本指で拡大・縮小できます";
+    }
+  }
+
+  scene.addEventListener("arReady", () => {
+    window.arTimes.ready = sec();
+    window.arState = "ready";
+    hintText.textContent = "カードにカメラをかざしてください";
+    hintSub.textContent = "カード全体が画面に入るように";
+  });
+  document.getElementById("moon").addEventListener("model-loaded", () => { window.arTimes.model = sec(); });
+
+  // カードを見つけたら、月を出す（ふわっと出るのは最初の1回だけ）
   target.addEventListener("targetFound", () => {
-    document.getElementById("moonHolder").emit("show");
-    document.getElementById("ring").emit("show");
-    hintText.textContent = "月（NASA 公開の3Dモデル）";
-    hintSub.textContent = "スマートフォンを動かすと、いろいろな角度から見られます";
+    if (!shown) {
+      document.getElementById("moonHolder").emit("show");
+      document.getElementById("ring").emit("show");
+      shown = true;
+      window.arTimes.found = sec();
+    }
+    guide();
     window.arState = "found";
   });
-  // カードを見失ったら、案内に戻す
+  // カードを見失ったら、案内に戻す（月の向きと大きさはそのまま覚えておく）
   target.addEventListener("targetLost", () => {
     hintText.textContent = "カードにカメラをかざしてください";
-    hintSub.textContent = "AR 見本";
+    hintSub.textContent = "カード全体が画面に入るように";
     window.arState = "lost";
   });
-  scene.addEventListener("arReady", () => { window.arState = "ready"; });
+  pivot.addEventListener("moon-touched", () => { touched = true; if (window.arState === "found") guide(); });
+  pivot.addEventListener("moon-reset", () => { touched = false; if (window.arState === "found") guide(); });
+
   scene.addEventListener("arError", () => {
     document.getElementById("error").style.display = "block";
     hint.style.opacity = 0;
